@@ -30,7 +30,7 @@
 <body>
     <div class="c">
         <h2>Previsión Solar Cistierna</h2>
-        <div class="sub">3.7 kWp (2.2 + 1.5 kW) | Sur 30° | Relieve Peña Corada</div>
+        <div class="sub">3.7 kWp | Calibrado: Peña Corada + Abeto + Tejado</div>
         <div class="t">
             <button id="b-1" onclick="v(-1)">Ayer</button>
             <button id="b0" class="a" onclick="v(0)">Hoy</button>
@@ -60,23 +60,56 @@
             document.getElementById('tico').href = pngUrl;
         })();
 
-        // Calcula altura solar (grados) y factor de sombra orográfica (Este = 16°, Oeste = 6°)
-        function factorRelieve(fechaStr, horaLocal) {
-            const d = new Date(`${fechaStr}T${String(horaLocal).padStart(2, '0')}:30:00`);
-            const diaAno = Math.floor((d - new Date(d.getFullYear(), 0, 0)) / 86400000);
+        function factorObstaculos(fechaStr, horaLocal) {
             const rad = Math.PI / 180;
+            const dBase = new Date(`${fechaStr}T12:00:00`);
+            const diaAno = Math.floor((dBase - new Date(dBase.getFullYear(), 0, 0)) / 86400000);
             const decl = 23.44 * Math.sin((360 / 365 * (diaAno - 81)) * rad);
-            const horaSolar = horaLocal + 0.5 - 1 + (LON / 15);
-            const angHorario = 15 * (horaSolar - 12);
-            const sinAlt = Math.sin(LAT * rad) * Math.sin(decl * rad) +
-                           Math.cos(LAT * rad) * Math.cos(decl * rad) * Math.cos(angHorario * rad);
-            const altitud = Math.asin(Math.max(-1, Math.min(1, sinAlt))) / rad;
+            const sinLat = Math.sin(LAT * rad), cosLat = Math.cos(LAT * rad);
+            const sinDec = Math.sin(decl * rad), cosDec = Math.cos(decl * rad);
 
-            // Mañana (Este/Peña Corada: barrera ~16°) vs Tarde (Oeste/Valle: barrera ~6°)
-            const limiteHorizonte = horaSolar < 12 ? 16 : 6;
-            if (altitud <= limiteHorizonte - 2) return 0.12; // Solo radiación difusa tras montaña
-            if (altitud < limiteHorizonte + 2) return 0.12 + 0.88 * ((altitud - (limiteHorizonte - 2)) / 4); // Transición cresta
-            return 1;
+            const mes = dBase.getMonth() + 1;
+            const offsetUTC = (mes >= 4 && mes <= 10) ? 2 : 1;
+            const sinHojas = (mes >= 11 || mes <= 3);
+
+            let sumaFactor = 0;
+            for (let m = 5; m < 60; m += 10) {
+                const hDec = horaLocal + m / 60;
+                const horaSolar = hDec - offsetUTC + (LON / 15);
+                const angH = 15 * (horaSolar - 12);
+
+                const sinAlt = sinLat * sinDec + cosLat * cosDec * Math.cos(angH * rad);
+                const alt = Math.asin(Math.max(-1, Math.min(1, sinAlt))) / rad;
+                if (alt <= 0) continue;
+
+                const cosAz = (sinDec - sinLat * sinAlt) / (cosLat * Math.cos(alt * rad));
+                let az = Math.acos(Math.max(-1, Math.min(1, cosAz))) / rad;
+                if (angH > 0) az = 360 - az;
+
+                let f = 1.0;
+
+                // 1. Montaña Este (Peña Corada) + árboles caducos Este/Sureste
+                if (az < 165) {
+                    if (alt < 18.2) {
+                        f = 0.04;
+                    } else if (alt < 22.5) {
+                        f = sinHojas ? 0.72 : 0.35;
+                    }
+                }
+                // 2. Abeto alto a 30m (entra sobre 14:50h en diciembre)
+                else if (az >= 201 && az < 218) {
+                    if (alt < 16.5) f = 0.24;
+                    else if (alt < 22.0) f = 0.55;
+                }
+                // 3. Tejado edificio vecino (tarde)
+                else if (az >= 218) {
+                    if (alt < 13.5) f = 0.16;
+                    else if (alt < 16.0) f = 0.45;
+                }
+
+                sumaFactor += f;
+            }
+            return sumaFactor / 6;
         }
 
         let D = {}, diaAct = 0;
@@ -107,7 +140,7 @@
             [-1, 0, 1].forEach(i => document.getElementById('b' + i).className = (i == o ? 'a' : ''));
             let x = D[o];
             if (!x) return;
-            document.getElementById('r').innerHTML = x.f + ': ' + x.k + ' kWh<br><small>AROME 1.3 km • Relieve GPS Cistierna</small>';
+            document.getElementById('r').innerHTML = x.f + ': ' + x.k + ' kWh<br><small>AROME 1.3 km • Calibrado con sombras reales</small>';
             document.getElementById('g').innerHTML = x.p.map((z, k) =>
                 '<div class="col ' + (o == -1 ? 'ayer' : '') + '" style="height:' + Math.round(z.w / 37) + '%">' +
                 '<span>' + z.w + '</span>' +
@@ -131,10 +164,10 @@
                         if (t.startsWith(fe)) {
                             let hr = Number(t.slice(11, 13)) - 1;
                             if (hr >= 6 && hr <= 21) {
-                                let m = factorRelieve(fe, hr);
+                                let m = factorObstaculos(fe, hr);
                                 let ef = Math.min(0.96, 0.92 - (j.hourly.temperature_2m[i] - 10) * 0.0035);
                                 let w = Math.min(3700, Math.round((j.hourly.global_tilted_irradiance[i] || 0) * 3.7 * ef * m));
-                                if (w > 20) {
+                                if (w > 15) {
                                     p.push({
                                         h: p2(hr),
                                         w,
