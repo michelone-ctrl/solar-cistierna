@@ -30,7 +30,7 @@
 <body>
     <div class="c">
         <h2>Previsión Solar Cistierna</h2>
-        <div class="sub">3.7 kWp (2.2 + 1.5 kW) | Sur 30° | Suelo</div>
+        <div class="sub">3.7 kWp (2.2 + 1.5 kW) | Sur 30° | Relieve Peña Corada</div>
         <div class="t">
             <button id="b-1" onclick="v(-1)">Ayer</button>
             <button id="b0" class="a" onclick="v(0)">Hoy</button>
@@ -42,31 +42,42 @@
     </div>
 
     <script>
+        const LAT = 42.8018798, LON = -5.1246574;
+
         (function crearIconoPNG() {
             const cv = document.createElement('canvas');
             cv.width = 192; cv.height = 192;
             const ctx = cv.getContext('2d');
             ctx.fillStyle = '#2e7d32';
-            ctx.beginPath();
-            ctx.roundRect(0, 0, 192, 192, 38);
-            ctx.fill();
+            ctx.beginPath(); ctx.roundRect(0, 0, 192, 192, 38); ctx.fill();
             ctx.fillStyle = '#ffca28';
-            ctx.beginPath();
-            ctx.arc(144, 48, 20, 0, Math.PI * 2);
-            ctx.fill();
-            ctx.fillStyle = '#ffc107';
-            ctx.strokeStyle = '#ffffff';
-            ctx.lineWidth = 6;
-            ctx.beginPath();
-            ctx.moveTo(22, 152);
-            ctx.quadraticCurveTo(96, 32, 170, 152);
-            ctx.closePath();
-            ctx.fill();
-            ctx.stroke();
+            ctx.beginPath(); ctx.arc(144, 48, 20, 0, Math.PI * 2); ctx.fill();
+            ctx.fillStyle = '#ffc107'; ctx.strokeStyle = '#ffffff'; ctx.lineWidth = 6;
+            ctx.beginPath(); ctx.moveTo(22, 152); ctx.quadraticCurveTo(96, 32, 170, 152); ctx.closePath();
+            ctx.fill(); ctx.stroke();
             const pngUrl = cv.toDataURL('image/png');
             document.getElementById('ico').href = pngUrl;
             document.getElementById('tico').href = pngUrl;
         })();
+
+        // Calcula altura solar (grados) y factor de sombra orográfica (Este = 16°, Oeste = 6°)
+        function factorRelieve(fechaStr, horaLocal) {
+            const d = new Date(`${fechaStr}T${String(horaLocal).padStart(2, '0')}:30:00`);
+            const diaAno = Math.floor((d - new Date(d.getFullYear(), 0, 0)) / 86400000);
+            const rad = Math.PI / 180;
+            const decl = 23.44 * Math.sin((360 / 365 * (diaAno - 81)) * rad);
+            const horaSolar = horaLocal + 0.5 - 1 + (LON / 15);
+            const angHorario = 15 * (horaSolar - 12);
+            const sinAlt = Math.sin(LAT * rad) * Math.sin(decl * rad) +
+                           Math.cos(LAT * rad) * Math.cos(decl * rad) * Math.cos(angHorario * rad);
+            const altitud = Math.asin(Math.max(-1, Math.min(1, sinAlt))) / rad;
+
+            // Mañana (Este/Peña Corada: barrera ~16°) vs Tarde (Oeste/Valle: barrera ~6°)
+            const limiteHorizonte = horaSolar < 12 ? 16 : 6;
+            if (altitud <= limiteHorizonte - 2) return 0.12; // Solo radiación difusa tras montaña
+            if (altitud < limiteHorizonte + 2) return 0.12 + 0.88 * ((altitud - (limiteHorizonte - 2)) / 4); // Transición cresta
+            return 1;
+        }
 
         let D = {}, diaAct = 0;
         const p2 = n => String(n).padStart(2, '0');
@@ -96,7 +107,7 @@
             [-1, 0, 1].forEach(i => document.getElementById('b' + i).className = (i == o ? 'a' : ''));
             let x = D[o];
             if (!x) return;
-            document.getElementById('r').innerHTML = x.f + ': ' + x.k + ' kWh<br><small>AROME 1.3 km • Franjas horarias reales (España)</small>';
+            document.getElementById('r').innerHTML = x.f + ': ' + x.k + ' kWh<br><small>AROME 1.3 km • Relieve GPS Cistierna</small>';
             document.getElementById('g').innerHTML = x.p.map((z, k) =>
                 '<div class="col ' + (o == -1 ? 'ayer' : '') + '" style="height:' + Math.round(z.w / 37) + '%">' +
                 '<span>' + z.w + '</span>' +
@@ -111,7 +122,7 @@
         function go() {
             document.getElementById('r').innerText = 'Actualizando datos...';
             const host = 'https://api.' + 'open-meteo.com';
-            const path = '/v1/forecast?latitude=42.8019&longitude=-5.1247&models=meteofrance_seamless&hourly=global_tilted_irradiance,temperature_2m,cloud_cover,cloud_cover_low,weather_code&tilt=30&azimuth=0&timezone=Europe%2FMadrid&past_days=1&forecast_days=2';
+            const path = `/v1/forecast?latitude=${LAT}&longitude=${LON}&models=meteofrance_seamless&hourly=global_tilted_irradiance,temperature_2m,cloud_cover,cloud_cover_low,weather_code&tilt=30&azimuth=0&timezone=Europe%2FMadrid&past_days=1&forecast_days=2`;
 
             fetch(host + path).then(r => r.json()).then(j => {
                 [-1, 0, 1].forEach(o => {
@@ -119,16 +130,18 @@
                     j.hourly.time.forEach((t, i) => {
                         if (t.startsWith(fe)) {
                             let hr = Number(t.slice(11, 13)) - 1;
-                            let m = (hr < 9 || hr >= 17) ? 0.15 : 1;
-                            let ef = Math.min(0.96, 0.92 - (j.hourly.temperature_2m[i] - 10) * 0.0035);
-                            let w = Math.min(3700, Math.round((j.hourly.global_tilted_irradiance[i] || 0) * 3.7 * ef * m));
-                            if (w > 20) {
-                                p.push({
-                                    h: p2(hr),
-                                    w,
-                                    s: st(j.hourly.weather_code[i], j.hourly.cloud_cover[i], j.hourly.cloud_cover_low[i])
-                                });
-                                wh += w;
+                            if (hr >= 6 && hr <= 21) {
+                                let m = factorRelieve(fe, hr);
+                                let ef = Math.min(0.96, 0.92 - (j.hourly.temperature_2m[i] - 10) * 0.0035);
+                                let w = Math.min(3700, Math.round((j.hourly.global_tilted_irradiance[i] || 0) * 3.7 * ef * m));
+                                if (w > 20) {
+                                    p.push({
+                                        h: p2(hr),
+                                        w,
+                                        s: st(j.hourly.weather_code[i], j.hourly.cloud_cover[i], j.hourly.cloud_cover_low[i])
+                                    });
+                                    wh += w;
+                                }
                             }
                         }
                     });
