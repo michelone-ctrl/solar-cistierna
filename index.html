@@ -82,7 +82,7 @@
 
         function go() {
             document.getElementById('r').innerText = 'Actualizando datos...';
-            const host = 'https://open-meteo.com';
+            const host = 'https://api.' + 'open-meteo.com';
             const path = '/v1/forecast?latitude=42.8019&longitude=-5.1247&models=meteofrance_seamless&hourly=global_tilted_irradiance,temperature_2m,cloud_cover,cloud_cover_low,weather_code&tilt=30&azimuth=0&timezone=Europe%2FMadrid&past_days=1&forecast_days=2';
 
             fetch(host + path).then(r => r.json()).then(j => {
